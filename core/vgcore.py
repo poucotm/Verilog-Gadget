@@ -1495,6 +1495,222 @@ class VerilogGadgetVcdToWavedrom(sublime_plugin.TextCommand):
     def is_visible(self):
         return check_vcd_cmd(self.view.file_name(), self.view.name(), 'VCD to WaveDrom')
 
+##  List Instances  ___________________________________________
+
+INST_PANEL   = 'vg_instances'
+INST_REGIONS = 'vg_inst_targets'
+
+INST_KEYWORDS = set('''
+    always always_comb always_ff always_latch and assert assign assume automatic begin bind bit buf bufif0 bufif1
+    byte case casex casez chandle class clocking cmos config const constraint context continue cover covergroup
+    coverpoint cross deassign default defparam disable do edge else end endcase endclass endclocking endconfig
+    endfunction endgenerate endgroup endinterface endmodule endpackage endprimitive endprogram endproperty
+    endspecify endsequence endtable endtask enum event export extends extern final for force foreach forever fork
+    function generate genvar if iff ifnone import initial inout input inside int integer interface join join_any
+    join_none localparam logic longint macromodule modport module nand negedge nmos nor not notif0 notif1 null or
+    output package packed parameter pmos posedge primitive priority program property protected pull0 pull1
+    pulldown pullup rand randc randcase randsequence rcmos real realtime ref reg release repeat return rnmos rpmos
+    rtran rtranif0 rtranif1 scalared sequence shortint shortreal signed solve specify specparam static string
+    strong0 strong1 struct super supply0 supply1 table task this time timeprecision timeunit tran tranif0 tranif1
+    tri tri0 tri1 triand trior trireg type typedef union unique unique0 unsigned var vectored virtual void wait
+    wand weak0 weak1 while wire with within wor xnor xor
+'''.split())
+
+INST_IDENT = re.compile(r'[A-Za-z_][\w$]*')
+
+# comments, strings, attributes : blanked out (keeping offsets)
+INST_BLANK = re.compile(r'(?P<keep>@\s*\(\s*\*\s*\))|//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\(\*(?:(?!\*\)).)*?\*\)', re.DOTALL)
+# declarations without a body, then blocks which can not contain module instances
+INST_NOBODY = re.compile(r'\b(?:import|export)\s+"[^"\n]*"[^;]*;|\btypedef\s+(?:interface\s+)?class\s+\w+\s*;', re.DOTALL)
+INST_BLOCK  = re.compile(r'\b(?P<kw>function|task|class|covergroup|property|sequence)\s+[A-Za-z_\\][^;]*;.*?\bend(?P=kw)\b|\bcovergroup\b.*?\bendgroup\b', re.DOTALL)
+
+def blank_text(text, pattern):
+    def blank(m):
+        if m.groupdict().get('keep'):
+            return m.group()
+        return re.sub(r'[^\n]', ' ', m.group())
+    return pattern.sub(blank, text)
+
+def skip_ws(text, i, end):
+    while i < end and text[i].isspace():
+        i += 1
+    return i
+
+def match_paren(text, i, end):
+    depth = 0
+    while i < end:
+        c = text[i]
+        if c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        elif c == ';':
+            return -1
+        i += 1
+    return -1
+
+def find_instances(text, beg, end):
+    insts = []
+    i = beg
+    while True:
+        m = INST_IDENT.search(text, i, end)
+        if not m:
+            break
+        i = m.end()
+        if m.group() in INST_KEYWORDS:
+            continue
+        if m.start() > 0 and (text[m.start() - 1] in '.$`\'\\' or text[m.start() - 1].isalnum()):
+            continue
+        j = skip_ws(text, m.end(), end)
+        if j < end and text[j] == '#':  # parameter override or gate delay
+            j = skip_ws(text, j + 1, end)
+            if j < end and text[j] == '(':
+                j = match_paren(text, j, end)
+                if j < 0:
+                    continue
+            else:
+                d = re.compile(r'[\w.]+').match(text, j, end)
+                if not d:
+                    continue
+                j = d.end()
+            j = skip_ws(text, j, end)
+        found = []
+        done  = False
+        while True:
+            n = INST_IDENT.match(text, j, end)
+            if not n or n.group() in INST_KEYWORDS:
+                break
+            k = skip_ws(text, n.end(), end)
+            while k >= 0 and k < end and text[k] == '[':  # instance array
+                k = text.find(']', k, end)
+                k = skip_ws(text, k + 1, end) if k >= 0 else -1
+            if k < 0 or k >= end or text[k] != '(':
+                break
+            k = match_paren(text, k, end)
+            if k < 0:
+                break
+            k = skip_ws(text, k, end)
+            found.append((n.group(), n.start()))
+            if k < end and text[k] == ',':  # u1 (...), u2 (...);
+                j = skip_ws(text, k + 1, end)
+                continue
+            done = k < end and text[k] == ';'
+            break
+        if done and found:
+            for idx, (iname, ipos) in enumerate(found):
+                insts.append([m.group(), iname, m.start() if idx == 0 else ipos])
+            i = k + 1
+    return insts
+
+def find_modules(text):
+    mods = []
+    for m in re.compile(r'\b(?:module|macromodule)\s+(?P<name>[A-Za-z_][\w$]*)').finditer(text):
+        hend = text.find(';', m.end())
+        if hend < 0:
+            continue
+        e = re.compile(r'\bendmodule\b').search(text, hend)
+        mend = e.end() if e else len(text)
+        mods.append([m.group('name'), m.start(), hend + 1, mend])
+    return mods
+
+class VerilogGadgetListInstances(sublime_plugin.TextCommand):
+
+    def run(self, edit):
+        if not check_ext(self.view.file_name(), self.view.name()):
+            return
+        text = self.view.substr(sublime.Region(0, self.view.size()))
+        text = blank_text(text, INST_BLANK)
+        text = blank_text(text, INST_NOBODY)
+        text = blank_text(text, INST_BLOCK)
+        mods = find_modules(text)
+        if not mods:
+            disp_error("List Instances : Fail to find 'module'")
+            return
+        # the module at the cursor, or all modules
+        cpos = self.view.sel()[0].begin() if len(self.view.sel()) > 0 else 0
+        curm = [e for e in mods if e[1] <= cpos <= e[3]]
+        mods = curm if curm else mods
+        group = []
+        for mname, mbeg, bbeg, bend in mods:
+            group.append([mname, find_instances(text, bbeg, bend)])
+        ninst = sum(len(g[1]) for g in group)
+
+        # panel text, row -> index of target region
+        fname = self.view.file_name() or self.view.name() or 'untitled'
+        lines = ['Verilog Gadget : %d instance(s) in %s' % (ninst, os.path.basename(fname))]
+        rows  = [-1]
+        regns = []
+        for mname, insts in group:
+            lines.append('')
+            rows.append(-1)
+            lines.append("module %s (%d)" % (mname, len(insts)))
+            rows.append(-1)
+            wmod = max([len(e[0]) for e in insts] + [0])
+            for mtype, iname, pos in insts:
+                lnum = self.view.rowcol(pos)[0] + 1
+                lines.append('  %5d : %s  %s' % (lnum, mtype.ljust(wmod), iname))
+                rows.append(len(regns))
+                regns.append(sublime.Region(pos, pos))
+        self.view.add_regions(INST_REGIONS, regns, '', '', sublime.HIDDEN)
+
+        vgs = get_prefs()
+        if vgs.get('instance_bookmark', True):
+            self.view.erase_regions('bookmarks')
+            self.view.add_regions('bookmarks', regns, 'bookmarks', 'bookmark', sublime.HIDDEN | sublime.PERSISTENT)
+
+        window = self.view.window()
+        panel  = window.create_output_panel(INST_PANEL)
+        pset   = panel.settings()
+        pset.set('vg_inst_panel', False)
+        pset.set('line_numbers', False)
+        pset.set('gutter', False)
+        pset.set('word_wrap', False)
+        pset.set('scroll_past_end', False)
+        if self.view.file_name():  # fallback : double-click, F4
+            pset.set('result_file_regex', r'^Verilog Gadget : \d+ instance\(s\) in (.+)$')
+            pset.set('result_line_regex', r'^\s+(\d+) : ')
+            pset.set('result_base_dir', os.path.dirname(self.view.file_name()))
+        panel.run_command('append', {'characters': '\n'.join(lines) + '\n'})
+        panel.sel().clear()
+        pset.set('vg_inst_view', self.view.id())
+        pset.set('vg_inst_rows', rows)
+        pset.set('vg_inst_panel', True)
+        window.run_command('show_panel', {'panel': 'output.' + INST_PANEL})
+        disp_msg("List Instances : %d instance(s) found" % ninst)
+
+    def is_visible(self):
+        return check_ext_cmd(self.view.file_name(), self.view.name(), 'List Instances')
+
+class VerilogGadgetInstPanelListener(sublime_plugin.EventListener):
+
+    def on_selection_modified(self, view):
+        pset = view.settings()
+        if not pset.get('vg_inst_panel', False) or len(view.sel()) == 0:
+            return
+        row  = view.rowcol(view.sel()[0].begin())[0]
+        rows = pset.get('vg_inst_rows', [])
+        if row >= len(rows) or rows[row] < 0:
+            return
+        sublime.set_timeout(lambda: self.goto(view, pset.get('vg_inst_view'), rows[row]), 0)
+
+    def goto(self, panel, vid, idx):
+        panel.sel().clear()  # so that a click on the same row works again
+        window = panel.window() or sublime.active_window()
+        for v in window.views():
+            if v.id() == vid:
+                regns = v.get_regions(INST_REGIONS)
+                if idx >= len(regns):
+                    return
+                pt = regns[idx].begin()
+                window.focus_view(v)
+                v.sel().clear()
+                v.sel().add(sublime.Region(pt, pt))
+                v.show_at_center(pt)
+                return
+        disp_error("List Instances : The file is closed")
+
 class VerilogGadgetEventListener(sublime_plugin.EventListener):
 
     def on_load(self, view):

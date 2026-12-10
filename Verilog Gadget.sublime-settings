@@ -13,6 +13,7 @@
 	"Insert Header": "show",
 	"Insert Snippet": "show",
 	"Instantiate Module": "show",
+	"List Instances": "show",
 	"Repeat Code with Numbers": "show",
 	"VCD to WaveDrom": "show",
 
@@ -21,6 +22,9 @@
 
 	// default prefix for a instance name
 	"inst_prefix": "inst_",
+
+	// List Instances : clear bookmarks and bookmark the instances
+	"instance_bookmark": true,
 
 	// alignment (tab or space)
 	"tab_assignment": false,

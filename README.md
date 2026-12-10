@@ -19,6 +19,16 @@ Automatically parses module ports in the current file and generates an instance 
 
 ![Image][S1]
 
+#### Verilog Gadget: List Instances
+
+Lists the module instances in the current module on an output panel, and lets you jump to each of them.
+
+ * It finds the instances in the module at the cursor (all modules if the cursor is outside of any module)
+ * It shows the line number, module type and instance name of each instance on an output panel
+ * Click a line on the panel to jump to the instance (double-click and F4 also work for a saved file)
+ * It clears the existing bookmarks and adds a bookmark to each instance, so you can move with `next_bookmark` (F2)
+ * Set `"instance_bookmark": false` not to change bookmarks
+
 #### Verilog Gadget: Generate Testbench
 
 Creates a simple testbench with an instance and signals of the module, supporting both Verilog-1995 and Verilog-2001 style ports and parameters.

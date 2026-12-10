@@ -7,6 +7,10 @@
         "caption": "Verilog Gadget: Instantiate Module",
         "command": "verilog_gadget_module_inst"
     },
+    {
+        "caption": "Verilog Gadget: List Instances",
+        "command": "verilog_gadget_list_instances"
+    },
     // {
     //     "caption": "Verilog Gadget: Insert Template",
     //     "command": "verilog_gadget_template"
