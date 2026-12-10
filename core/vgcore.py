@@ -96,11 +96,11 @@ def disp_error(msg):
     else:
         sublime.status_message(' Verilog Gadget : ' + msg)
 
-def disp_exept():
+def disp_exept(msg=''):
     print ('VERILOG GADGET : ERROR ______________________________________')
     traceback.print_exc()
     print ('=============================================================')
-    disp_error("Error is occured. Please, see the trace-back information in Python console.")
+    disp_error((msg + '. ' if msg else '') + "Please, see the trace-back information in Python console.")
 
 def len_tab(stxt, tabs):
     slen = 0
@@ -164,7 +164,7 @@ def parse_param(text, prefix, param_list):
                     p_val = trim_space(p_mch.group('value'))
                     param_list.append([prefix, ptype, pname, p_val])
     except:
-        disp_except('Syntax error in verilog file or unexpected error occured in parsing parmeters')
+        disp_exept('Syntax error in verilog file or unexpected error occured in parsing parameters')
 
 def parse_ports(text, ports_list):
     try:
@@ -185,7 +185,7 @@ def parse_ports(text, ports_list):
                     psize = psize
                 ports_list.append([p_dir, psize, pname])
     except:
-        disp_except('Syntax error in verilog file or unexpected error occured in parsing ports')
+        disp_exept('Syntax error in verilog file or unexpected error occured in parsing ports')
 
 def get_clock_reset(text):
     alwys = re.compile(r'always\s*@\s*\(.+?\)').findall(text)
@@ -212,10 +212,10 @@ def parse_module(text, call_from):
         prttxt = regex_search(r'(?<=\().*(?=\))', moddef)
         if mcodes == '' or moddef == '' or module == '':
             disp_error(call_from + " : Fail to find 'module'")
-            return '', None, None, None
+            return '', None, None, None, None
     except:
         disp_error(call_from + " : Fail to find 'module'")
-        return '', None, None, None
+        return '', None, None, None, None
     param_list = []
     if prmtxt:
         parse_param(prmtxt, "parameter", param_list)
@@ -622,7 +622,7 @@ class VerilogGadgetTbGen(sublime_plugin.TextCommand):
 	logic """ + srstb + """;
 	initial begin
 		""" + srstb + """ <= '0;
-		repeat(5)@(posedge """ + clock + """);
+		""" + (("repeat(5)@(posedge " + clock + ");") if clock else "#10") + """
 		""" + srstb + """ <= '1;
 	end\n"""
         clkrstl = clk_list + rst_list + [arstb, srstb, clock]
@@ -658,7 +658,7 @@ module tb_""" + module + """ (); /* this is automatically generated */
 	initial begin
 		// do something
 """ + dtski + dtskd + """
-		repeat(10)@(posedge """ + clock + """);
+		""" + (("repeat(10)@(posedge " + clock + ");") if clock else "#10") + """
 		$finish;
 	end
 
@@ -705,7 +705,7 @@ class VerilogGadgetModuleWrapper(sublime_plugin.TextCommand):
             return
         vgs   = get_prefs()
         prefx = vgs.get("inst_prefix", "inst_")
-        clock = vgs.get('clock', [])
+        clock = vgs.get('clock', []) or ['clk']
         combi = False
         clktf = False
         for p in ports_list:
@@ -754,7 +754,7 @@ class VerilogGadgetInsertHeader(sublime_plugin.TextCommand):
                 fname = os.path.join(sublime.packages_path(), 'Verilog Gadget/template/verilog_header.v')
         if fname != "example":
             if fname.startswith('Packages'):
-                fname = re.sub('Packages', sublime.packages_path(), fname)
+                fname = fname.replace('Packages', sublime.packages_path(), 1)
             if not os.path.isfile(fname):
                 disp_error("Insert Header : File not found (" + fname + ")")
                 return ''
@@ -906,7 +906,7 @@ class VerilogGadgetRepeatCode(sublime_plugin.TextCommand):
                 for i in range(sta_n, end_n, rsp_n):
                     prm_l = []
                     if clb_f:
-                        if i < len(clb_s):
+                        if cidx < len(clb_s):
                             r_txt = t_txt.replace(CLIPBOARD, clb_s[cidx])
                             cidx += 1
                         else:
@@ -1222,6 +1222,9 @@ class VerilogGadgetInsertSnippet(sublime_plugin.TextCommand):
     def on_done(self, user_input):
         texts = sublime.load_resource(self.sfile)
         matcs = re.match(self.regex, user_input)
+        if not matcs:
+            disp_error("Insert Snippet : Input format error (" + user_input + ")")
+            return
         for p in self.param:
             exec('self.'+ p + '=' + matcs.group(p))
             regx = r'\d*[\+\-\*\/]*' + p + r'[\+\-\*\/]*\d*'
@@ -1254,6 +1257,9 @@ class VerilogGadgetSimTemplate(sublime_plugin.TextCommand):
 
     def run(self, edit):
         fname = self.view.file_name()
+        if not fname:
+            disp_error("Simulation Template : Save the file first")
+            return
         vtext = self.view.substr(sublime.Region(0, self.view.size()))
         vtext = remove_comment_line_space(vtext)
         module, ports_list, param_list, clk_list, rst_list = parse_module(vtext, 'Simulaton Template')
@@ -1278,7 +1284,7 @@ class VerilogGadgetSimTemplate(sublime_plugin.TextCommand):
                 fname = os.path.basename(fname)
                 self.change_template(spath, fname, mname, plist)
                 self.view.run_command("verilog_gadget_tb_gen", {"args": {'cmd': 'file', 'dir': spath}})
-                disp_msg("simulation files are generated")
+                disp_msg("simulation files have been generated")
 
     def copy_template(self, fname):
         vgs   = get_prefs()
@@ -1324,7 +1330,7 @@ class VerilogGadgetSimTemplate(sublime_plugin.TextCommand):
             for dirs in os.walk(spath):
                 files = dirs[2]
                 for file in files:
-                    file = os.path.join(spath, file)
+                    file = os.path.join(dirs[0], file)
                     with open(file, "r", encoding="utf8") as f:
                         tptxt = str(f.read())
                     tptxt = tptxt.replace('{{TESTBENCH FILE}}', tbmod + '.sv')
@@ -1358,6 +1364,9 @@ class VerilogGadgetVcdToWavedrom(sublime_plugin.TextCommand):
             return False
         text = self.view.substr(sublime.Region(0, self.view.size()))
         sigs, dump = self.parse_vcd(text)
+        if not dump:
+            disp_error("VCD to WaveDrom : No signal or value change found")
+            return
         iclk, pclk = self.get_clock(sigs, dump)
         wtxt = self.dump2wavedrom(sigs, iclk, pclk, dump)
         wviw = sublime.active_window().new_file()
@@ -1415,6 +1424,10 @@ class VerilogGadgetVcdToWavedrom(sublime_plugin.TextCommand):
                     vdmp.append(cvl)
                 time = int(line[1:])
                 chng = False
+        if chng:
+            vdmp.append(['{0}'.format(self.to_hex(cval[refs[ref]])) for ref in sigs])
+        if not vdmp or not sigs:
+            return sigs, []
         dump = [['']*len(vdmp) for _ in range(len(vdmp[0]))]
         for j,r in enumerate(vdmp):
           for i, c in enumerate(r):
@@ -1490,7 +1503,7 @@ class VerilogGadgetEventListener(sublime_plugin.EventListener):
 
     def on_pre_save(self, view):
         vgs = get_prefs()
-        leu = vgs.get("auto_line_ending", '').lower()
+        leu = (vgs.get("auto_line_ending", '') or '').lower()
         if check_ext(view.file_name(), view.name()) and leu != "" and leu in ['unix', 'windows', 'cr']:
             view.set_line_endings(leu)
             view.set_encoding('utf-8')
@@ -1505,6 +1518,13 @@ class VerilogGadgetEventListener(sublime_plugin.EventListener):
 class VerilogGadgetEtc(sublime_plugin.TextCommand):
 
     def run(self, edit, **args):
+        try:
+            self.convert(edit, args)
+        except ValueError:
+            disp_error("Convert Digits : Not a number (" + self.view.substr(self.view.sel()[0]) + ")")
+
+    def convert(self, edit, args):
+        msg = ''
         if args['cmd'] == 'hex2dec':
             selr = self.view.sel()[0]
             stxt = self.view.substr(selr)

@@ -7,7 +7,11 @@
 # -----------------------------------------------------------------------------
 
 import sublime, sublime_plugin
-import sys, imp
+import sys
+try:
+    from importlib import reload
+except ImportError:
+    from imp import reload
 import traceback
 import os
 
@@ -18,7 +22,7 @@ try:
     mods = ['Verilog Gadget.core.vgcore']
     for mod in mods:
         if any(mod == m for m in list(sys.modules)):
-            imp.reload(sys.modules[mod])
+            reload(sys.modules[mod])
     # import
     from .core import vgcore
     from .core.vgcore import (VerilogGadgetInsertSub, VerilogGadgetModuleInst, VerilogGadgetTbGen, VerilogGadgetTbGenRefImp, VerilogGadgetSimTemplate,
